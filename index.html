@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0a0a15" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <title>Bot Boxing Arena</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #0a0a15; overflow-x: hidden; }
+    #root { display: flex; justify-content: center; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script>
+const { useState, useEffect, useRef, useCallback } = React;
+const e = React.createElement;
+
+const NAMES_LEFT = ["Iron Fist", "Thunder Bot", "Steel Crusher", "Bolt Breaker", "Titan X"];
+const NAMES_RIGHT = ["Shadow Strike", "Neon Fury", "Chrome Claw", "Volt Viper", "Omega Prime"];
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const W = 600, H = 450, RING_PAD = 60, ROUND_DURATION = 15, MAX_ROUNDS = 4, KD_THRESH = 65;
+
+function drawRing(ctx) {
+  ctx.fillStyle = "#1a2a1a"; ctx.fillRect(0, 0, W, H);
+  const p = RING_PAD - 15;
+  ctx.fillStyle = "#2a3a2a"; ctx.beginPath(); ctx.roundRect(p, p, W - p * 2, H - p * 2, 12); ctx.fill();
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(RING_PAD, RING_PAD, W - RING_PAD * 2, H - RING_PAD * 2, 8); ctx.stroke();
+  const corners = [[RING_PAD, RING_PAD], [W - RING_PAD, RING_PAD], [RING_PAD, H - RING_PAD], [W - RING_PAD, H - RING_PAD]];
+  for (const [cx, cy] of corners) { ctx.fillStyle = "#888"; ctx.beginPath(); ctx.arc(cx, cy, 8, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = "#aaa"; ctx.lineWidth = 2; ctx.stroke(); }
+  ctx.strokeStyle = "rgba(239,68,68,0.4)"; ctx.lineWidth = 2;
+  for (let i = 1; i <= 3; i++) { const o = i * 5; ctx.beginPath(); ctx.roundRect(RING_PAD - o, RING_PAD - o, W - (RING_PAD - o) * 2, H - (RING_PAD - o) * 2, 8 + o); ctx.stroke(); }
+  ctx.strokeStyle = "rgba(255,255,255,0.1)"; ctx.lineWidth = 1; ctx.setLineDash([8, 8]); ctx.beginPath(); ctx.moveTo(W / 2, RING_PAD + 10); ctx.lineTo(W / 2, H - RING_PAD - 10); ctx.stroke(); ctx.setLineDash([]);
+  ctx.beginPath(); ctx.arc(W / 2, H / 2, 40, 0, Math.PI * 2); ctx.strokeStyle = "rgba(255,255,255,0.08)"; ctx.lineWidth = 2; ctx.stroke();
+}
+
+function drawBot(ctx, bot, color, dark, isLeft) {
+  const { x, y, punchExt, hitFlash, ko, down, gloveAngle } = bot;
+  const bR = down ? 18 : 22, gR = down ? 8 : 12, gO = (down ? 20 : 30) + punchExt * 18;
+  const base = isLeft ? 0 : Math.PI, sp = 0.6;
+  const a1 = base + gloveAngle * 0.3 + sp, a2 = base + gloveAngle * 0.3 - sp;
+  const g1x = x + Math.cos(a1) * gO, g1y = y + Math.sin(a1) * gO;
+  const g2x = x + Math.cos(a2) * gO, g2y = y + Math.sin(a2) * gO;
+  ctx.globalAlpha = down ? 0.6 : 1;
+  ctx.fillStyle = "rgba(0,0,0,0.3)"; ctx.beginPath(); ctx.ellipse(x + 4, y + 4, bR, bR * 0.7, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = hitFlash > 0 ? "#fff" : color; ctx.strokeStyle = dark; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(x, y, bR, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  if (ko || down) {
+    ctx.strokeStyle = "#111"; ctx.lineWidth = 2; const ex = isLeft ? 6 : -6;
+    for (const ey of [-5, 5]) { ctx.beginPath(); ctx.moveTo(x + ex - 3, y + ey - 3); ctx.lineTo(x + ex + 3, y + ey + 3); ctx.moveTo(x + ex + 3, y + ey - 3); ctx.lineTo(x + ex - 3, y + ey + 3); ctx.stroke(); }
+    if (down) { const st = Date.now() / 400; ctx.fillStyle = "#fbbf24"; for (let i = 0; i < 3; i++) { const sa = st + (Math.PI * 2 / 3) * i; ctx.font = "10px sans-serif"; ctx.fillText("✦", x + Math.cos(sa) * (bR + 8), y + Math.sin(sa) * (bR + 8)); } }
+  } else {
+    const ex = isLeft ? 8 : -8; ctx.fillStyle = "#111"; ctx.beginPath(); ctx.arc(x + ex, y - 5, 3, 0, Math.PI * 2); ctx.arc(x + ex, y + 5, 3, 0, Math.PI * 2); ctx.fill();
+    const iX = x + Math.cos(base) * (bR + 3); ctx.fillStyle = dark; ctx.beginPath(); ctx.arc(iX, y, 3, 0, Math.PI * 2); ctx.fill();
+  }
+  if (!down) {
+    ctx.strokeStyle = "rgba(0,0,0,0.2)"; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(x + Math.cos(a1) * bR, y + Math.sin(a1) * bR); ctx.lineTo(g1x, g1y); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + Math.cos(a2) * bR, y + Math.sin(a2) * bR); ctx.lineTo(g2x, g2y); ctx.stroke();
+    for (const [gx, gy] of [[g1x, g1y], [g2x, g2y]]) { ctx.fillStyle = hitFlash > 0 ? "#fff" : dark; ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(gx, gy, gR, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawRef(ctx, rx, ry) {
+  ctx.fillStyle = "rgba(0,0,0,0.2)"; ctx.beginPath(); ctx.ellipse(rx + 2, ry + 2, 10, 8, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#111"; ctx.strokeStyle = "#333"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(rx, ry, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; for (let i = -2; i <= 2; i++) { ctx.beginPath(); ctx.moveTo(rx + i * 3, ry - 6); ctx.lineTo(rx + i * 3, ry + 6); ctx.stroke(); }
+}
+
+function drawSparks(ctx, sparks) {
+  for (const s of sparks) {
+    const age = 1 - s.life; ctx.globalAlpha = s.life;
+    if (s.type === "critical") { ctx.fillStyle = "#fbbf24"; for (let i = 0; i < 6; i++) { const a = (Math.PI * 2 / 6) * i + age * 2, d = 8 + age * 25; ctx.beginPath(); ctx.arc(s.x + Math.cos(a) * d, s.y + Math.sin(a) * d, 3 * s.life, 0, Math.PI * 2); ctx.fill(); } }
+    else if (s.type === "block") { ctx.strokeStyle = "#60a5fa"; ctx.lineWidth = 3 * s.life; ctx.beginPath(); ctx.arc(s.x, s.y, 10 + age * 20, 0, Math.PI * 2); ctx.stroke(); }
+    else { ctx.fillStyle = "#fff"; for (let i = 0; i < 4; i++) { const a = (Math.PI * 2 / 4) * i + age * 3, d = 5 + age * 15; ctx.beginPath(); ctx.arc(s.x + Math.cos(a) * d, s.y + Math.sin(a) * d, 2 * s.life, 0, Math.PI * 2); ctx.fill(); } }
+    ctx.globalAlpha = 1;
+  }
+}
+
+function App() {
+  const canvasRef = useRef(null), stateRef = useRef(null), animRef = useRef(null), logRef = useRef(null);
+  const [phase, setPhase] = useState("idle");
+  const [hpL, setHpL] = useState(100), [hpR, setHpR] = useState(100);
+  const [koL, setKoL] = useState(0), [koR, setKoR] = useState(0);
+  const [nL, setNL] = useState(pick(NAMES_LEFT)), [nR, setNR] = useState(pick(NAMES_RIGHT));
+  const [winner, setWinner] = useState(null), [winM, setWinM] = useState("");
+  const [log, setLog] = useState([]);
+  const [speed, setSpeed] = useState(0.5);
+  const [curRound, setCurRound] = useState(1), [rTime, setRTime] = useState(ROUND_DURATION);
+  const [kdCount, setKdCount] = useState(0), [kdSide, setKdSide] = useState(null);
+  const [sL, setSL] = useState(0), [sR, setSR] = useState(0);
+
+  useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [log]);
+
+  const initState = useCallback(() => ({
+    left: { x: 180, y: H / 2, tx: 180, ty: H / 2, hp: 100, koMeter: 0, gloveAngle: Math.PI * 0.5, punchExt: 0, punchTarget: 0, hitFlash: 0, ko: false, down: false, knockdowns: 0 },
+    right: { x: 420, y: H / 2, tx: 420, ty: H / 2, hp: 100, koMeter: 0, gloveAngle: -Math.PI * 0.5, punchExt: 0, punchTarget: 0, hitFlash: 0, ko: false, down: false, knockdowns: 0 },
+    nextAction: 0.5, sparks: [], sparkId: 0, actionCount: 0, roundTimer: ROUND_DURATION, currentRound: 1, phase: "fighting",
+    knockdownTimer: 0, knockdownTarget: null, knockdownCount: 0, refX: W / 2, refY: H / 2 + 80, refTx: W / 2, refTy: H / 2 + 80,
+    scoreLeft: 0, scoreRight: 0, roundBreakTimer: 0, recoveryRolled: false, willGetUp: false, getUpAt: 8, recoveredBetweenRounds: false,
+  }), []);
+
+  const gameLoop = useCallback((ts) => {
+    const s = stateRef.current; if (!s) return;
+    const ctx = canvasRef.current?.getContext("2d"); if (!ctx) return;
+    const dt = 1 / 60, spd = speed;
+
+    for (const b of [s.left, s.right]) { b.x += (b.tx - b.x) * 0.08 * spd; b.y += (b.ty - b.y) * 0.08 * spd; if (b.hitFlash > 0) b.hitFlash -= dt * 4 * spd; b.punchExt += (b.punchTarget - b.punchExt) * 0.15 * spd; }
+    s.refX += (s.refTx - s.refX) * 0.05 * spd; s.refY += (s.refTy - s.refY) * 0.05 * spd;
+    const t = ts / 1000;
+    if (!s.left.ko && !s.left.down) { s.left.ty = H / 2 + Math.sin(t * 1.5 * spd) * 20; s.left.gloveAngle = Math.PI * 0.5 + Math.sin(t * 2 * spd) * 0.3; }
+    if (!s.right.ko && !s.right.down) { s.right.ty = H / 2 + Math.cos(t * 1.3 * spd) * 20; s.right.gloveAngle = -Math.PI * 0.5 + Math.cos(t * 1.8 * spd) * 0.3; }
+    s.sparks = s.sparks.map(sp => ({ ...sp, life: sp.life - dt * 3 * spd })).filter(sp => sp.life > 0);
+
+    if (s.phase === "knockdown") {
+      s.knockdownTimer -= dt * spd;
+      const nc = Math.min(10, Math.max(0, 10 - Math.ceil(s.knockdownTimer)));
+      if (nc !== s.knockdownCount) { s.knockdownCount = nc; setKdCount(nc); }
+      const db = s.knockdownTarget === "left" ? s.left : s.right;
+      s.refTx = db.x + (s.knockdownTarget === "left" ? -35 : 35); s.refTy = db.y;
+      if (s.knockdownCount >= 5 && !s.recoveryRolled) {
+        s.recoveryRolled = true;
+        const hpPct = db.hp / 100;
+        const chance = Math.max(0.15, 0.3 + hpPct * 0.65);
+        s.willGetUp = Math.random() < chance;
+        if (s.willGetUp) s.getUpAt = 6 + Math.floor(Math.random() * 3);
+      }
+      if (s.willGetUp && s.knockdownCount >= (s.getUpAt || 8)) {
+        db.down = false; db.koMeter = Math.max(db.koMeter - 10, 0);
+        s.phase = "fighting"; s.nextAction = 1.5; s.knockdownTimer = 0; s.knockdownCount = 0; s.recoveryRolled = false; s.willGetUp = false;
+        setKdCount(0); setKdSide(null); setPhase("fighting");
+        const n = s.knockdownTarget === "left" ? nL : nR;
+        setLog(l => [...l, { round: s.currentRound, msg: `${n} gets back up! Fight continues!`, type: "getup" }]);
+        s.left.tx = 180; s.right.tx = 420; s.refTx = W / 2; s.refTy = H / 2 + 80;
+      }
+      if (s.knockdownCount >= 10 && !s.willGetUp) {
+        db.ko = true; db.down = true;
+        const w = s.knockdownTarget === "left" ? nR : nL;
+        s.phase = "winner"; setWinner(w); setWinM("KO"); setPhase("winner");
+        setLog(l => [...l, { round: s.currentRound, msg: `🏆 ${w} WINS by KNOCKOUT!`, type: "ko" }]);
+      }
+    }
+
+    if (s.phase === "roundBreak") {
+      s.roundBreakTimer -= dt * spd;
+      s.left.tx = RING_PAD + 40; s.left.ty = RING_PAD + 40; s.right.tx = W - RING_PAD - 40; s.right.ty = H - RING_PAD - 40;
+      s.refTx = W / 2; s.refTy = H / 2;
+      if (!s.recoveredBetweenRounds) { s.recoveredBetweenRounds = true; s.left.koMeter = Math.max(0, s.left.koMeter - 12); s.right.koMeter = Math.max(0, s.right.koMeter - 12); }
+      if (s.roundBreakTimer <= 0) {
+        s.currentRound++; s.roundTimer = ROUND_DURATION; s.phase = "fighting"; s.nextAction = 0.8; s.recoveredBetweenRounds = false;
+        s.left.tx = 180; s.right.tx = 420; setCurRound(s.currentRound); setPhase("fighting");
+        setLog(l => [...l, { round: s.currentRound, msg: `🔔 Round ${s.currentRound} begins!`, type: "bell" }]);
+      }
+    }
+
+    if (s.phase === "fighting") {
+      s.roundTimer -= dt * spd; setRTime(Math.max(0, Math.ceil(s.roundTimer)));
+      if (s.roundTimer <= 0) {
+        const ld = 100 - s.right.hp, rd = 100 - s.left.hp;
+        if (ld > rd) s.scoreLeft++; else if (rd > ld) s.scoreRight++; else { s.scoreLeft++; s.scoreRight++; }
+        setSL(s.scoreLeft); setSR(s.scoreRight);
+        setLog(l => [...l, { round: s.currentRound, msg: `🔔 End of Round ${s.currentRound}! Score: ${s.scoreLeft} - ${s.scoreRight}`, type: "bell" }]);
+        if (s.currentRound >= MAX_ROUNDS) {
+          let w, m;
+          if (s.scoreLeft > s.scoreRight) { w = nL; m = "Decision"; } else if (s.scoreRight > s.scoreLeft) { w = nR; m = "Decision"; }
+          else { w = s.left.hp > s.right.hp ? nL : s.right.hp > s.left.hp ? nR : Math.random() > 0.5 ? nL : nR; m = "Split Decision"; }
+          s.phase = "winner"; setWinner(w); setWinM(m); setPhase("winner");
+          setLog(l => [...l, { round: s.currentRound, msg: `🏆 ${w} WINS by ${m}!`, type: "ko" }]);
+        } else { s.phase = "roundBreak"; s.roundBreakTimer = 3; setPhase("roundBreak"); s.left.hp = 100; s.right.hp = 100; }
+      } else {
+        s.nextAction -= dt * spd;
+        if (s.nextAction <= 0 && !s.left.down && !s.right.down) {
+          s.nextAction = 0.6 + Math.random() * 0.5; s.actionCount++;
+          const atk = Math.random() > 0.5 ? "left" : "right";
+          const a = atk === "left" ? s.left : s.right, d = atk === "left" ? s.right : s.left;
+          const aN = atk === "left" ? nL : nR, dN = atk === "left" ? nR : nL;
+          a.punchTarget = 1; setTimeout(() => { a.punchTarget = 0; }, 300 / spd);
+          const oTx = a.tx; a.tx += atk === "left" ? 30 : -30; setTimeout(() => { a.tx = oTx; }, 250 / spd);
+          const roll = Math.random(); let dmg = 0, kd = 0, msg = "", type = "hit";
+          if (roll < 0.12) { type = "block"; msg = `${dN} blocks!`; s.sparks.push({ x: d.x, y: d.y, life: 1, type: "block", id: s.sparkId++ }); }
+          else if (roll < 0.22) { dmg = Math.floor(Math.random() * 18) + 14; kd = Math.floor(Math.random() * 12) + 25; type = "critical"; msg = `⚡ ${aN} CRIT! -${dmg} 💫KO+${kd}`; d.hitFlash = 1; s.sparks.push({ x: d.x, y: d.y, life: 1, type: "critical", id: s.sparkId++ }); }
+          else if (roll < 0.35) { msg = `${aN} misses!`; type = "miss"; }
+          else { dmg = Math.floor(Math.random() * 8) + 4; kd = Math.floor(Math.random() * 3) + 1; msg = `${aN} hits for ${dmg}`; d.hitFlash = 0.6; s.sparks.push({ x: d.x, y: d.y, life: 1, type: "hit", id: s.sparkId++ }); }
+          d.hp = Math.max(0, d.hp - dmg); d.koMeter = Math.min(100, d.koMeter + kd);
+          if (dmg > 0) { d.tx += atk === "left" ? 15 : -15; setTimeout(() => { d.tx += atk === "left" ? -15 : 15; }, 200 / spd); }
+          setHpL(s.left.hp); setHpR(s.right.hp); setKoL(s.left.koMeter); setKoR(s.right.koMeter);
+          setLog(l => [...l, { round: s.currentRound, msg, type }]);
+          if (d.koMeter >= KD_THRESH && !d.down) {
+            d.down = true; d.knockdowns++;
+            const side = atk === "left" ? "right" : "left";
+            if (d.knockdowns >= 3) { d.ko = true; s.phase = "winner"; setWinner(aN); setWinM("TKO (3 Knockdowns)"); setPhase("winner"); setLog(l => [...l, { round: s.currentRound, msg: `🏆 ${aN} WINS by TKO! (3 knockdowns)`, type: "ko" }]); }
+            else { s.phase = "knockdown"; s.knockdownTimer = 10; s.knockdownTarget = side; s.knockdownCount = 0; s.recoveryRolled = false; s.willGetUp = false; setKdSide(side); setKdCount(0); setPhase("knockdown"); setLog(l => [...l, { round: s.currentRound, msg: `💥 ${side === "left" ? nL : nR} IS DOWN! Ref starts the count!`, type: "knockdown" }]); }
+          }
+        }
+      }
+    }
+
+    for (const b of [s.left, s.right]) { b.tx = Math.max(RING_PAD + 30, Math.min(W - RING_PAD - 30, b.tx)); b.ty = Math.max(RING_PAD + 30, Math.min(H - RING_PAD - 30, b.ty)); }
+
+    drawRing(ctx); drawSparks(ctx, s.sparks);
+    drawBot(ctx, s.left, "#ef4444", "#b91c1c", true); drawBot(ctx, s.right, "#3b82f6", "#1d4ed8", false);
+    drawRef(ctx, s.refX, s.refY);
+
+    ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(W / 2 - 60, 5, 120, 40); ctx.strokeStyle = "#444"; ctx.lineWidth = 1; ctx.strokeRect(W / 2 - 60, 5, 120, 40);
+    ctx.fillStyle = "#fff"; ctx.font = "bold 11px monospace"; ctx.textAlign = "center"; ctx.fillText(`ROUND ${s.currentRound} / ${MAX_ROUNDS}`, W / 2, 20);
+    if (s.phase === "fighting") { const tl = Math.max(0, Math.ceil(s.roundTimer)); ctx.font = "bold 18px monospace"; ctx.fillStyle = tl <= 5 ? "#ef4444" : "#fbbf24"; ctx.fillText(`${tl}`, W / 2, 40); }
+    else if (s.phase === "roundBreak") { ctx.font = "bold 14px monospace"; ctx.fillStyle = "#60a5fa"; ctx.fillText("BREAK", W / 2, 38); }
+    else if (s.phase === "knockdown") { ctx.font = "bold 26px monospace"; ctx.fillStyle = "#fbbf24"; ctx.fillText(`${s.knockdownCount}`, W / 2, 42); }
+    ctx.font = "bold 11px monospace"; ctx.fillStyle = "#ef4444"; ctx.textAlign = "right"; ctx.fillText(`${s.scoreLeft}`, W / 2 - 65, 30);
+    ctx.fillStyle = "#3b82f6"; ctx.textAlign = "left"; ctx.fillText(`${s.scoreRight}`, W / 2 + 65, 30);
+
+    if (s.phase === "winner") {
+      ctx.fillStyle = "rgba(0,0,0,0.55)"; ctx.fillRect(0, 0, W, H);
+      ctx.shadowColor = "rgba(251,191,36,0.8)"; ctx.shadowBlur = 20;
+      ctx.fillStyle = "#fbbf24"; ctx.font = "bold 28px sans-serif"; ctx.textAlign = "center"; ctx.fillText(`🏆 ${winner || ""} WINS!`, W / 2, H / 2 - 10);
+      ctx.font = "16px sans-serif"; ctx.fillStyle = "#fff"; ctx.fillText(winM || "", W / 2, H / 2 + 20); ctx.shadowBlur = 0;
+    }
+    animRef.current = requestAnimationFrame(gameLoop);
+  }, [speed, nL, nR, winner, winM]);
+
+  useEffect(() => { if (phase !== "idle") { animRef.current = requestAnimationFrame(gameLoop); return () => cancelAnimationFrame(animRef.current); } }, [phase, gameLoop]);
+
+  useEffect(() => {
+    if (phase === "idle") {
+      const ctx = canvasRef.current?.getContext("2d"); if (!ctx) return;
+      drawRing(ctx);
+      drawBot(ctx, { x: 180, y: H / 2, punchExt: 0, hitFlash: 0, ko: false, down: false, gloveAngle: Math.PI * 0.5 }, "#ef4444", "#b91c1c", true);
+      drawBot(ctx, { x: 420, y: H / 2, punchExt: 0, hitFlash: 0, ko: false, down: false, gloveAngle: -Math.PI * 0.5 }, "#3b82f6", "#1d4ed8", false);
+      drawRef(ctx, W / 2, H / 2 + 80);
+      ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = "#fff"; ctx.font = "bold 22px sans-serif"; ctx.textAlign = "center"; ctx.fillText("Press FIGHT to begin", W / 2, H / 2 - 5);
+      ctx.font = "13px sans-serif"; ctx.fillStyle = "#888"; ctx.fillText(`${MAX_ROUNDS} rounds × ${ROUND_DURATION}s each`, W / 2, H / 2 + 18);
+    }
+  }, [phase]);
+
+  const startFight = () => {
+    const nl = pick(NAMES_LEFT), nr = pick(NAMES_RIGHT);
+    setNL(nl); setNR(nr); setHpL(100); setHpR(100); setKoL(0); setKoR(0);
+    setWinner(null); setWinM(""); setLog([{ round: 1, msg: "🔔 Round 1 begins!", type: "bell" }]);
+    setCurRound(1); setRTime(ROUND_DURATION); setKdCount(0); setKdSide(null); setSL(0); setSR(0); setPhase("fighting");
+    stateRef.current = initState();
+  };
+
+  const bar = (val, max, type, side) => {
+    const pct = Math.max(0, (val / max) * 100);
+    const c = type === "ko" ? (pct > 60 ? "#ef4444" : pct > 30 ? "#eab308" : "#22c55e") : (pct > 50 ? "#22c55e" : pct > 25 ? "#eab308" : "#ef4444");
+    return e("div", { style: { flex: 1 } },
+      e("div", { style: { height: 10, background: "#1a1a2a", borderRadius: 5, overflow: "hidden", border: "1px solid #333", direction: side === "right" ? "rtl" : "ltr" } },
+        e("div", { style: { height: "100%", width: `${pct}%`, background: c, borderRadius: 4, transition: "width 0.2s" } })
+      )
+    );
+  };
+
+  const logColor = t => t === "ko" ? "#fbbf24" : t === "critical" ? "#f87171" : t === "block" ? "#60a5fa" : t === "miss" ? "#555" : t === "knockdown" ? "#fb923c" : t === "getup" ? "#4ade80" : t === "bell" ? "#a78bfa" : "#888";
+
+  return e("div", { style: { minHeight: "100vh", background: "#0a0a15", fontFamily: "'Segoe UI', sans-serif", display: "flex", flexDirection: "column", alignItems: "center", padding: "12px 8px" } },
+    e("h1", { style: { color: "#fff", fontSize: 22, fontWeight: 900, letterSpacing: 3, textTransform: "uppercase", textShadow: "0 0 20px rgba(239,68,68,0.4), 0 0 40px rgba(59,130,246,0.4)", margin: "0 0 8px" } }, "🥊 Bot Boxing Arena"),
+    e("div", { style: { width: "100%", maxWidth: W, marginBottom: 4 } },
+      e("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 3 } },
+        e("span", { style: { color: "#ef4444", fontSize: 13, fontWeight: 700 } }, nL),
+        e("span", { style: { color: "#555", fontSize: 11 } }, `Round ${curRound}/${MAX_ROUNDS}`),
+        e("span", { style: { color: "#3b82f6", fontSize: 13, fontWeight: 700 } }, nR)
+      ),
+      e("div", { style: { display: "flex", gap: 8, alignItems: "center", marginBottom: 2 } },
+        e("span", { style: { color: "#666", fontSize: 9, width: 20, textAlign: "right" } }, "HP"),
+        bar(hpL, 100, "hp", "left"),
+        e("span", { style: { color: "#333", fontSize: 9 } }, "♥"),
+        bar(hpR, 100, "hp", "right"),
+        e("span", { style: { color: "#666", fontSize: 9, width: 20 } }, "HP")
+      ),
+      e("div", { style: { display: "flex", gap: 8, alignItems: "center" } },
+        e("span", { style: { color: "#666", fontSize: 9, width: 20, textAlign: "right" } }, "KO"),
+        bar(koL, 100, "ko", "left"),
+        e("span", { style: { color: "#333", fontSize: 9 } }, "💫"),
+        bar(koR, 100, "ko", "right"),
+        e("span", { style: { color: "#666", fontSize: 9, width: 20 } }, "KO")
+      )
+    ),
+    e("canvas", { ref: canvasRef, width: W, height: H, style: { borderRadius: 12, border: "2px solid #222", maxWidth: "100%", boxShadow: "0 0 30px rgba(0,0,0,0.8)" } }),
+    e("div", { style: { display: "flex", gap: 10, marginTop: 8, alignItems: "center" } },
+      e("button", { onClick: startFight, style: { padding: "8px 28px", fontSize: 14, fontWeight: 800, border: "none", borderRadius: 8, cursor: "pointer", background: phase === "idle" || phase === "winner" ? "linear-gradient(135deg, #ef4444, #dc2626)" : "#444", color: "#fff", textTransform: "uppercase", letterSpacing: 2, boxShadow: phase === "idle" || phase === "winner" ? "0 0 15px rgba(239,68,68,0.4)" : "none" } },
+        phase === "winner" ? "Rematch" : phase === "idle" ? "⚔️ Fight!" : "Fighting..."
+      ),
+      e("div", { style: { display: "flex", gap: 3 } },
+        ...[{ l: "1x", v: 0.5 }, { l: "2x", v: 1 }, { l: "4x", v: 2 }].map(s =>
+          e("button", { key: s.v, onClick: () => setSpeed(s.v), style: { padding: "5px 10px", fontSize: 11, fontWeight: 700, border: "none", borderRadius: 5, background: speed === s.v ? "#3b82f6" : "#222", color: speed === s.v ? "#fff" : "#666", cursor: "pointer" } }, s.l)
+        )
+      )
+    ),
+    e("div", { ref: logRef, style: { width: "100%", maxWidth: W, maxHeight: 150, overflowY: "auto", marginTop: 8, background: "#111", borderRadius: 8, padding: 10, border: "1px solid #222" } },
+      e("div", { style: { color: "#444", fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: 1, marginBottom: 4 } }, "Fight Log"),
+      log.length === 0 ? e("div", { style: { color: "#333", fontSize: 11 } }, "Waiting...") : null,
+      ...log.map((en, i) => e("div", { key: i, style: { fontSize: 11, padding: "2px 0", color: logColor(en.type), fontWeight: en.type === "ko" || en.type === "knockdown" || en.type === "bell" ? 700 : 400, borderBottom: "1px solid #1a1a1a" } },
+        e("span", { style: { color: "#333", marginRight: 5 } }, `R${en.round}`), en.msg
+      ))
+    )
+  );
+}
+
+ReactDOM.render(e(App), document.getElementById("root"));
+
+if ("serviceWorker" in navigator) { navigator.serviceWorker.register("sw.js"); }
+  </script>
+</body>
+</html>
